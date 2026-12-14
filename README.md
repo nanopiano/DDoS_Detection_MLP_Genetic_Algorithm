@@ -1,58 +1,127 @@
-# Detecting DDoS Traffic with a Neural Network That Tunes Itself
+# DDoS Detection with an MLP and Genetic Algorithm
 
-I trained a small neural network to tell DDoS traffic from benign traffic. Then I let a genetic algorithm try to design a better one. The gain turned out to be modest, and the more useful result was what I learned about the data.
+A comparative machine-learning study that detects Benign versus DDoS network traffic using a multilayer perceptron (MLP). The project also applies a small genetic algorithm (GA) to tune the MLP architecture and training hyperparameters.
 
-## The data
+The notebook includes exploratory data analysis, preprocessing, model training, held-out test evaluation, confusion matrices, ROC curves, and learning curves. The GA's measured improvement is small, so the report emphasizes its limitations as well as the results.
 
-500,000 network flow records, 8 columns. Benign traffic is about 80 percent and DDoS is 20 percent. I did not include the file. Download it from its original source and follow its license. [Add the original dataset source and license here before you publish.]
+## Key Results
 
-Flows are statistical summaries, so two different flows can have identical feature values. That matters a lot later in this project.
+Both models were evaluated on the same untouched test set. DDoS is the positive class.
 
-## Cleaning the data
+| Model | Accuracy | Precision | Recall | F1 | False Positive Rate | False Negative Rate | ROC AUC |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Baseline MLP | 97.55% | 0.8957 | 0.9930 | 0.9419 | 2.89% | 0.70% | 0.9939 |
+| GA-tuned MLP | 97.70% | 0.9033 | 0.9913 | 0.9452 | 2.66% | 0.87% | 0.9937 |
 
-1. I removed 437 exact duplicate rows, which left 499,563.
-2. I dropped Flow ID and Timestamp so the model cannot memorize record identifiers.
-3. I dropped Fwd Pkt Len Mean because it matches Fwd Seg Size Avg in 99.66 percent of records.
-4. Two TCP window fields use the value minus one. A negative window size is not physically valid, so I treated it as undefined, which is a modeling assumption and not a proven fact. It affects 251,609 records in one field and 214,135 in the other. I filled those with the median and added a flag column so the model can still see where values were missing. That leaves 6 inputs.
-5. I split the data 70, 15 and 15 percent with the class balance preserved, then undersampled Benign records in the training set to two for every DDoS record and added mild class weights of 0.75 and 1.50.
-6. I fit the imputer and scaler on the training data only.
+The GA increased test F1 by 0.0033 and reduced the false-positive rate by 0.23 percentage points. It also reduced recall slightly and increased the false-negative rate. ROC AUC remained effectively unchanged, indicating that the tuning produced only a modest threshold-level improvement.
 
-## The models
+The selected configuration has three hidden layers with 32, 64, and 32 units; ReLU activation; L2 strength of 0.001; learning rate of 0.001; batch size 256; no dropout; and up to 50 epochs.
 
-The baseline is a plain MLP with two hidden layers of 64 and 32 neurons.
+## Dataset
 
-The genetic algorithm searches over the number of layers, neurons, activation, L2 strength, learning rate, batch size, epochs and dropout. It runs 6 candidates for 3 generations with crossover, mutation and elitism, and scores each candidate on validation F1. To keep it fast in Colab, it trains on 30,000 records and scores on 15,000. It tried 14 different configurations. The test set never touches the search.
+The notebook expects a 500,000-row CSV dataset or a ZIP archive containing one CSV. The saved analysis contains:
 
-The winner has three hidden layers of 32, 64 and 32 neurons with ReLU, a learning rate of 0.001, batch size 256 and no dropout.
+- 500,000 original records and 8 columns
+- 437 exact duplicate records
+- 499,563 records after duplicate removal
+- `Benign` and `DDoS` binary target classes
 
-## Results on the test set
+The original dataset source and license are not included in this repository. Before distributing or publishing results, add the dataset's source, version, acquisition instructions, and applicable license to this section.
 
-Baseline MLP had F1 0.9419, precision 0.8957, recall 0.9930, false positive rate 2.89 percent and false negative rate 0.70 percent.
+The data directory is not committed. Place a CSV or ZIP file in a folder named `Lab4_Data` inside Google Drive, or upload one when running in Google Colab.
 
-GA tuned MLP had F1 0.9452, precision 0.9033, recall 0.9913, false positive rate 2.66 percent and false negative rate 0.87 percent.
+## Methodology
 
-So the genetic algorithm helped a little. F1 went up by 0.0034 and false alarms dropped, but it missed slightly more attacks, and ROC AUC stayed flat at about 0.994. I would not call that a big win, and I think reporting it plainly is better than spinning it.
+### 1. Data preparation
 
-## The part that changed how I read the scores
+1. Remove complete duplicate rows.
+2. Drop `Flow ID` and `Timestamp` to prevent identifier memorization.
+3. Encode `Benign` as 0 and `DDoS` as 1.
+4. Drop `Fwd Pkt Len Mean` because it is nearly identical to `Fwd Seg Size Avg`.
+5. Treat `-1` in `Init Fwd Win Byts` and `Init Bwd Win Byts` as undefined TCP window values.
+6. Create stratified 70% train, 15% validation, and 15% test splits.
+7. Undersample training Benign records to a 2:1 Benign-to-DDoS ratio.
+8. Calculate mild inverse-frequency class weights of approximately 0.75 for Benign and 1.50 for DDoS.
+9. Fit median imputation and standard scaling on training data only, then apply the fitted transformations to validation and test data.
 
-When I checked, 94.15 percent of validation records and 94.12 percent of test records had an identical feature pattern somewhere in the training set. A random split does not prevent that. It means the test score is probably flattering, and I would expect worse results on traffic the model has never seen anything like.
+Median imputation and missing-value indicators preserve information about undefined TCP window values. After these steps, the model has six inputs: four retained numerical features and two missingness indicators.
 
-Other limits worth knowing. Undersampling throws away Benign data and can push false positives up. The search used small subsets, so its pick may not be the best for the full data. The baseline and tuned models also had different epoch budgets.
+### 2. Baseline model
 
-## Running it
+The fixed baseline is a 64 -> 32 MLP with ReLU activation, L2 strength 0.0001, learning rate 0.001, batch size 256, up to 25 epochs, and 0.20 dropout. It uses Adam, binary cross-entropy, class weights, and validation-loss early stopping.
 
-Use Google Colab with a GPU runtime. Put the dataset as a ZIP or CSV in the Drive folder Lab4_Data. The notebook finds it, or lets you upload it. To run it locally, install the packages in requirements.txt and change the Drive path.
+### 3. Genetic-algorithm search
 
-## Layout
+The GA searches hidden-layer count, neurons per layer, activation, L2 strength, learning rate, batch size, maximum epochs, and dropout. It uses:
 
+- 6 candidates per generation
+- 3 generations
+- Crossover, random mutation, and elitism
+- Validation F1 as the fitness metric
+- Stratified training and validation subsets of at most 30,000 and 15,000 rows
+
+Only 14 unique configurations were evaluated. The test set was not used to select or rank configurations.
+
+## Leakage and Validity Considerations
+
+A random stratified split does not guarantee that repeated feature patterns remain separate. In this dataset:
+
+- 94.15% of validation records contain an identical feature pattern in the training set
+- 94.12% of test records contain an identical feature pattern in the training set
+
+These overlaps can make held-out scores optimistic. Performance on genuinely unseen network behavior may therefore be lower.
+
+Additional limitations:
+
+- Undersampling discards Benign training observations.
+- Class weighting and undersampling may shift the false-positive and false-negative trade-off.
+- GA search uses smaller subsets, so the selected configuration may not be optimal for the full training set.
+- Baseline and GA-selected models have different epoch budgets and dropout settings.
+- The notebook reports a threshold of 0.5 for precision, recall, F1, FPR, and FNR; deployment should consider its operating-cost requirements.
+- No external holdout or deployment dataset is included.
+
+## Repository Structure
+
+```text
+.
+|-- notebooks/
+|   `-- ddos_mlp_genetic_algorithm.ipynb
+|-- README.md
+|-- requirements.txt
+`-- .gitignore
 ```
-DDoS_Detection_MLP_Genetic_Algorithm
-    notebooks
-        ddos_mlp_genetic_algorithm.ipynb
-    README.md
-    requirements.txt
+
+## Setup and Reproduction
+
+### Google Colab
+
+1. Open `notebooks/ddos_mlp_genetic_algorithm.ipynb`.
+2. Enable a GPU runtime if available.
+3. Place the dataset CSV or ZIP in `/MyDrive/Lab4_Data`.
+4. Run the notebook from top to bottom.
+
+The notebook mounts Google Drive, uses an existing file in `Lab4_Data`, or accepts an uploaded CSV/ZIP file.
+
+### Local environment
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+jupyter notebook notebooks/ddos_mlp_genetic_algorithm.ipynb
 ```
 
-Built with Python, pandas, NumPy, Matplotlib, Seaborn, scikit learn, TensorFlow and Keras.
+TensorFlow package availability varies by operating system and Python version. Colab is the most directly tested runtime.
+
+## Dependencies
+
+- NumPy
+- pandas
+- Matplotlib
+- Seaborn
+- scikit-learn
+- TensorFlow
+
+## Author
 
 Nadeen Ahmad N.A
